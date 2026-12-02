@@ -92,7 +92,6 @@ export const generateImage = async (req, res) => {
     }
 
     const formData = new FormData();
-
     formData.append("prompt", prompt.trim());
     formData.append("width", "1024");
     formData.append("height", "1024");
@@ -104,19 +103,47 @@ export const generateImage = async (req, res) => {
         headers: {
           Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
         },
+        responseType: "arraybuffer",
         timeout: 120000,
       }
     );
 
-    const imageBase64 = response.data?.image;
+    const contentType = response.headers["content-type"] || "";
+
+    let imageBase64;
+
+    if (contentType.includes("application/json")) {
+      const result = JSON.parse(
+        Buffer.from(response.data).toString("utf8")
+      );
+
+      console.log("CLOUDFLARE RESPONSE KEYS:", Object.keys(result));
+      console.log("CLOUDFLARE SUCCESS:", result.success);
+
+      if (result.success === false) {
+        throw new Error(
+          JSON.stringify(result.errors || result.messages)
+        );
+      }
+
+      imageBase64 =
+        result.result?.image ||
+        result.image;
+    } else if (contentType.startsWith("image/")) {
+      imageBase64 = Buffer.from(response.data).toString("base64");
+    } else {
+      throw new Error(
+        `Unexpected Cloudflare response type: ${contentType}`
+      );
+    }
 
     if (!imageBase64) {
-      throw new Error("Cloudflare did not return an image.");
+      throw new Error("Image data missing in Cloudflare response.");
     }
 
     const image = `data:image/png;base64,${imageBase64}`;
 
-    const saved = await Chat.create({
+    await Chat.create({
       user: req.user.userId,
       prompt,
       type: "image",
@@ -137,14 +164,14 @@ export const generateImage = async (req, res) => {
   } catch (error) {
     console.log("========== CLOUDFLARE IMAGE ERROR ==========");
     console.log("Status:", error.response?.status);
-    console.log("Data:", error.response?.data || error.message);
+    console.log("Data:", error.response?.data?.toString() || error.message);
     console.log("Message:", error.message);
     console.log("============================================");
 
     return res.status(500).json({
       success: false,
       message: "Image generation failed",
-      error: error.response?.data || error.message,
+      error: error.message,
     });
   }
 };
