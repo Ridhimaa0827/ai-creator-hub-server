@@ -87,61 +87,28 @@ export const generateImage = async (req, res) => {
     if (user.plan !== "Pro" && user.credits <= 0) {
       return res.status(400).json({
         success: false,
-        message: "No credits left. Upgrade to Pro.",
+        message: "No credits left",
       });
     }
 
-    const formData = new FormData();
-    formData.append("prompt", prompt.trim());
-    formData.append("width", "1024");
-    formData.append("height", "1024");
+    const imageUrl =
+      `https://gen.pollinations.ai/image/${encodeURIComponent(prompt.trim())}` +
+      `?model=black-forest-labs/flux.1-schnell`;
 
-    const response = await axios.post(
-      `https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`,
-      formData,
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
-        },
-        responseType: "arraybuffer",
-        timeout: 120000,
-      }
-    );
+    const response = await axios.get(imageUrl, {
+      headers: {
+        Authorization: `Bearer ${process.env.POLLINATIONS_API_KEY}`,
+      },
+      responseType: "arraybuffer",
+      timeout: 120000,
+    });
 
-    const contentType = response.headers["content-type"] || "";
+    const contentType =
+      response.headers["content-type"] || "image/jpeg";
 
-    let imageBase64;
+    const imageBase64 = Buffer.from(response.data).toString("base64");
 
-    if (contentType.includes("application/json")) {
-      const result = JSON.parse(
-        Buffer.from(response.data).toString("utf8")
-      );
-
-      console.log("CLOUDFLARE RESPONSE KEYS:", Object.keys(result));
-      console.log("CLOUDFLARE SUCCESS:", result.success);
-
-      if (result.success === false) {
-        throw new Error(
-          JSON.stringify(result.errors || result.messages)
-        );
-      }
-
-      imageBase64 =
-        result.result?.image ||
-        result.image;
-    } else if (contentType.startsWith("image/")) {
-      imageBase64 = Buffer.from(response.data).toString("base64");
-    } else {
-      throw new Error(
-        `Unexpected Cloudflare response type: ${contentType}`
-      );
-    }
-
-    if (!imageBase64) {
-      throw new Error("Image data missing in Cloudflare response.");
-    }
-
-    const image = `data:image/png;base64,${imageBase64}`;
+    const image = `data:${contentType};base64,${imageBase64}`;
 
     await Chat.create({
       user: req.user.userId,
@@ -162,11 +129,9 @@ export const generateImage = async (req, res) => {
     });
 
   } catch (error) {
-    console.log("========== CLOUDFLARE IMAGE ERROR ==========");
+    console.log("POLLINATIONS IMAGE ERROR:");
     console.log("Status:", error.response?.status);
-    console.log("Data:", error.response?.data?.toString() || error.message);
     console.log("Message:", error.message);
-    console.log("============================================");
 
     return res.status(500).json({
       success: false,
@@ -175,6 +140,7 @@ export const generateImage = async (req, res) => {
     });
   }
 };
+
 export const getHistory = async (req, res) => {
   try {
     const chats = await Chat.find({
